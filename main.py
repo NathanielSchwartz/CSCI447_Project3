@@ -1,7 +1,8 @@
 import numpy as np
 import pandas as pd
-from copy import copy, deepcopy
+from copy import deepcopy
 from pathlib import Path
+from tqdm import tqdm
 
 
 class NeuralNetwork:
@@ -129,7 +130,9 @@ class NeuralNetwork:
         return self.mse(updated_prediction, y)
 
 
-#I did use ai on the loaders and preprocessor but i just gave it the loaders from my old code and told it to put it in this. If you would prefer that I do it manually thats fine just ask, but the rest of the code is ai free
+# I did use ai on the loaders and preprocessor but i just gave it the loaders from my old code and told
+# it to put it in this. If you would prefer that I do it manually thats fine just ask,
+# but the rest of the code is ai free
 class DatasetLoaderPreprocessor:
 
     def __init__(self, data_dir: str = "."):
@@ -348,6 +351,7 @@ def train_autoencoder(
     autoencoder.train(X, epochs=epochs)
     return autoencoder
 
+
 DATASET_LOADERS = {
     "breast_cancer": "load_breast_cancer",
     "car_evaluation": "load_car_evaluation",
@@ -402,13 +406,30 @@ def _fit_network(
     seed: int,
 ) -> None:
     rng = np.random.default_rng(seed)
-    for _ in range(epochs):
+    best_model = deepcopy(model)
+    best_p = _predict_network(best_model, X)
+    best_metrics = _calculate_metrics(y, best_p, best_model.use_cel)
+    if best_model.use_cel:
+        best_metric = best_metrics["cross_entropy"]
+    else:
+        best_metric = best_metrics["mse"]
+    for _ in tqdm(range(epochs)):
         for index in rng.permutation(X.shape[0]):
             model.backpropagation(
                 X[index].reshape(-1, 1),
                 y[index].reshape(-1, 1),
                 learning_rate,
             )
+        new_p = _predict_network(model, X)
+        new_metrics = _calculate_metrics(y, new_p, model.use_cel)
+        if model.use_cel:
+            new_metric = new_metrics["cross_entropy"]
+        else:
+            new_metric = new_metrics["mse"]
+        if new_metric < best_metric:
+            best_model = deepcopy(model)
+            best_metric = deepcopy(new_metric)
+    model.weights = best_model.weights
 
 
 def _predict_network(model: NeuralNetwork, X: np.ndarray) -> np.ndarray:
@@ -442,9 +463,8 @@ def _calculate_metrics(
     }
 
 
-#Use this for the 5x2
-#You'll get it
-
+# Use this for the 5x2
+# You'll get it
 def run_experiment_split(
     dataset_name: str,
     X: np.ndarray,
@@ -586,7 +606,18 @@ def run_experiment_split(
 
     return results
 
-#You'll need to edit this to for the 5x2 and tests
+
+def create_cv_folds(
+        data: np.ndarray[float]
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    folds = [None for _ in range(5)]
+    for i in range(5):
+        train, test = make_train_test_split(data, 0.5, 2375 * i + 243)
+        folds[i] = (deepcopy(train), deepcopy(test))
+    return folds
+
+
+# You'll need to edit this to for the 5x2 and tests
 def experiment_runner(
     data_dir: str = ".",
     output_file: str = "experiment_results.csv",
@@ -605,24 +636,30 @@ def experiment_runner(
             test_fraction=test_fraction,
             seed=seed + dataset_index,
         )
-        dataset_results = run_experiment_split(
-            dataset_name,
-            X,
-            y,
-            train_indices,
-            test_indices,
-            epochs=epochs,
-            learning_rate=learning_rate,
-            seed=seed + dataset_index * 100,
-        )
-        all_results.extend(dataset_results)
-        for result in dataset_results:
-            metric_text = ", ".join(
-                f"{key}={value:.4f}"
-                for key, value in result.items()
-                if key.startswith("test_") and key != "test_size"
-            )
-            print(f"{dataset_name} | {result['model']} | {metric_text}")
+
+        folds = create_cv_folds(y[train_indices])
+
+        for i, fold in enumerate(folds):
+            for j, train_split in enumerate(fold):
+                print(f'Fold: {i + 1}, Split: {j + 1}')
+                dataset_results = run_experiment_split(
+                    dataset_name,
+                    X[train_indices],
+                    y[train_indices],
+                    train_split,
+                    fold[(j + 1) % 2],
+                    epochs=epochs,
+                    learning_rate=learning_rate,
+                    seed=seed + dataset_index * 100,
+                )
+                all_results.extend(dataset_results)
+                for result in dataset_results:
+                    metric_text = ", ".join(
+                        f"{key}={value:.4f}"
+                        for key, value in result.items()
+                        if key.startswith("test_") and key != "test_size"
+                    )
+                    print(f"{dataset_name} | {result['model']} | {metric_text}")
 
     output_path = Path(output_file)
     if not output_path.is_absolute():
@@ -635,3 +672,4 @@ def experiment_runner(
 
 if __name__ == '__main__':
     experiment_runner()
+
